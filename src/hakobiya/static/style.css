@@ -12,14 +12,14 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
 a { color: inherit; }
-header { display: flex; align-items: center; gap: 14px; padding: 12px max(16px, 3vw); border-bottom: 1px solid var(--line);
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px max(16px, 3vw); border-bottom: 1px solid var(--line);
          background: var(--panel); position: sticky; top: 0; z-index: 5; }
 .brand { display: flex; align-items: baseline; gap: 10px; text-decoration: none; }
 .brand b { font-size: 20px; letter-spacing: .02em; }
 .brand span { color: var(--muted); font-size: 13px; }
 .hanko { width: 30px; height: 30px; border: 2px solid var(--accent); color: var(--accent); border-radius: 50%;
          display: grid; place-items: center; font-weight: 700; font-size: 15px; transform: rotate(-8deg); }
-header nav { margin-left: auto; display: flex; gap: 14px; align-items: center; color: var(--muted); font-size: 13px; }
+header nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; color: var(--muted); font-size: 13px; }
 main { padding: 18px max(16px, 3vw) 40px; max-width: 1300px; margin: 0 auto; }
 h1 { font-size: 22px; margin: 0 0 4px; text-wrap: balance; }
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 26px 0 8px; }
