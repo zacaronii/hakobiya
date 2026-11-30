@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    g { color: #b8382b; }
+    @media (prefers-color-scheme: dark) { g { color: #e0604f; } }
+  </style>
+  <g transform="rotate(-8 16 16)">
+    <circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="2.5"/>
+    <text x="16" y="16" dy=".36em" text-anchor="middle" font-size="17" font-weight="700" fill="currentColor"
+          font-family="'Zen Kaku Gothic New', 'Hiragino Sans', 'Noto Sans JP', 'Yu Gothic', 'Meiryo', sans-serif">運</text>
+  </g>
+</svg>

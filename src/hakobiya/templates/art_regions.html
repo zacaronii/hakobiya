@@ -1,53 +1,75 @@
 {% extends "base.html" %}
-{% block title %}Other regions · Hakobiya{% endblock %}
+{% block title %}Non-Japanese images · Hakobiya{% endblock %}
 {% block main %}
-<p class="sub"><a href="/art">Art</a> / other regions</p>
-<h1>Images from other regions</h1>
-<p class="sub">RomM asks ScreenScraper for the Japanese image first and takes another region's when there is none.
-  "Check now" takes out the spines, box backs, 3D boxes, marquees and title screens that aren't Japanese
-  {%- if unasked %}; the same check also runs on its own every six hours{% else %} (it never runs on its own; set
-  HAKOBIYA_REGION_CHECK=1 for a check every six hours){% endif %}. The front of the box, the disc or cartridge and
-  the logo are only listed here: tick the ones to take out. Everything removed is kept below and can be put back.</p>
+<p class="sub"><a href="/art">Art</a> / non-Japanese images</p>
+<h1>Non-Japanese images in RomM</h1>
+<p class="sub">Every image RomM uses right now that isn't Japanese. RomM asks ScreenScraper for the Japanese image
+  first and takes another region's when ScreenScraper has none.</p>
 {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
 {% if err %}<div class="banner">{{ err }}</div>{% endif %}
 
+{# the check leaves alone anything you put back, so those are yours to pick too #}
+{% set auto_kinds = items|selectattr("auto")|rejectattr("put_back")|list %}
+{% set picked_kinds = items|reject("in", auto_kinds)|list %}
+<h2>In RomM now</h2>
+<ul class="kinds">
+  <li><b>Removed by "Check now":</b> {{ auto|join(", ") }}.
+    {% if unasked %}The same check also runs on its own every six hours.{% else %}It only runs when you press the
+    button (set HAKOBIYA_REGION_CHECK=1 to also run it every six hours).{% endif %}</li>
+  <li><b>Only listed, for you to pick:</b> {{ listed|join(", ") }}. A tick means "remove this image";
+    nothing is removed until you press "Remove ticked".</li>
+  <li>Anything removed can be put back from the list at the bottom of the page. "Check now" leaves an image you
+    put back alone, so it moves to the pick list.</li>
+</ul>
+
 <form method="post" action="/art/regions/remove" id="removeform">
 <div class="basket">
-  <span><b>{{ items|length }}</b> image{{ "" if items|length == 1 else "s" }} from another region in RomM now.
-    <b id="nsel">0</b> picked.</span>
-  <button id="removebtn" disabled>Remove picked</button>
+  <span><b>{{ items|length }}</b> non-Japanese image{{ "" if items|length == 1 else "s" }} in RomM now.
+    <b id="nsel">0</b> ticked.</span>
+  <button id="removebtn" disabled>Remove ticked</button>
   <button class="ghost" formaction="/art/regions/check" formnovalidate>Check now</button>
 </div>
+{% if items %}
+{% for group, title, empty in [(picked_kinds, "For you to pick", "Nothing to pick right now."),
+                               (auto_kinds, '"Check now" removes these', "Nothing waiting for the check.")] %}
+<h3 class="group">{{ title }} <span class="muted">· {{ group|length }}</span></h3>
 <div class="artgrid">
-  {% for i in items %}
+  {% for i in group %}
   <div class="card">
     <figure>
-      <a href="/art/regions/image/{{ i.rom_id }}/{{ i.kind }}" target="_blank"><img loading="lazy" src="/art/regions/image/{{ i.rom_id }}/{{ i.kind }}" alt=""></a>
-      <figcaption><label><input type="checkbox" name="item" value="{{ i.rom_id }}:{{ i.kind }}"> {{ i.label }}</label></figcaption>
+      <a href="/art/regions/image/{{ i.rom_id }}/{{ i.kind }}" target="_blank"><img loading="lazy" src="/art/regions/image/{{ i.rom_id }}/{{ i.kind }}" alt="{{ i.label }} of {{ i.name }}"></a>
+      <figcaption><label><input type="checkbox" name="item" value="{{ i.rom_id }}:{{ i.kind }}"> remove this {{ i.label }}</label></figcaption>
     </figure>
     <div class="cname">{{ i.name }}</div>
     <div><span class="chip warn">{{ i.region }}</span><span class="chip">{{ i.platform }}</span>
       {% if i.put_back %}<span class="chip ok">put back by you</span>{% endif %}</div>
   </div>
   {% else %}
-  <p class="muted">Every image RomM holds is Japanese (or has no region, like fan art).</p>
+  <p class="muted">{{ empty }}</p>
   {% endfor %}
 </div>
+{% endfor %}
+{% else %}
+<p class="muted">Every image RomM holds is Japanese (or has no region, like fan art).</p>
+{% endif %}
 </form>
 
 {% if changes %}
-<h2>Removed</h2>
-<div class="panel"><table>
-  {% for c in changes %}
-  <tr><td>{{ c.name }}</td><td>{{ c.label }} <span class="chip warn">{{ c.region }}</span></td>
-      <td class="muted">{{ c.removed_by or "automatic check" }}</td>
-      <td class="mono muted">{{ c.removed_at[:16].replace("T", " ") }}</td>
-      <td>{% if c.undone_at %}<span class="chip">put back</span>{% elif c.backup_path %}
-        <a href="/art/regions/removed/{{ c.id }}" target="_blank">view</a>
-        <form method="post" action="/art/regions/undo/{{ c.id }}" style="display:inline"><button class="ghost" style="padding:2px 10px;font-size:12px">Put back</button></form>
-        {% else %}<span class="muted">the file was already gone</span>{% endif %}</td></tr>
-  {% endfor %}
-</table></div>
+<details class="source history">
+  <summary>Removed so far (can be put back) <span class="muted">· {{ removed }} removed{% if put_back %}, {{ put_back }} put back{% endif %}{% if total > changes|length %}; newest {{ changes|length }} shown{% endif %}</span></summary>
+  <div class="panel"><table>
+    <tr><th>Game</th><th>Image</th><th>Removed by</th><th>When (UTC)</th><th></th></tr>
+    {% for c in changes %}
+    <tr><td>{{ c.name }}</td><td>{{ c.label }} <span class="chip warn">{{ c.region }}</span></td>
+        <td class="muted">{{ c.removed_by or "Check now" }}</td>
+        <td class="mono muted">{{ c.removed_at[:16].replace("T", " ") }}</td>
+        <td>{% if c.undone_at %}<span class="chip">put back</span>{% elif c.backup_path %}
+          <a href="/art/regions/removed/{{ c.id }}" target="_blank">view</a>
+          <form method="post" action="/art/regions/undo/{{ c.id }}" style="display:inline"><button class="ghost" style="padding:2px 10px;font-size:12px">Put back</button></form>
+          {% else %}<span class="muted">no copy kept (the file was already gone)</span>{% endif %}</td></tr>
+    {% endfor %}
+  </table></div>
+</details>
 {% endif %}
 
 <script>

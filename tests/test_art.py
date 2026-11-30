@@ -79,7 +79,8 @@ def app(tmp_path):
     with respx.mock(assert_all_called=False) as router:
         router.get("http://romm/api/platforms").mock(return_value=httpx.Response(200, json=[
             {"id": 9, "name": "Nintendo DS", "display_name": "Nintendo DS", "fs_slug": "nds", "rom_count": 3},
-            {"id": 8, "name": "Empty", "fs_slug": "n64", "rom_count": 0}]))
+            {"id": 8, "name": "Empty", "fs_slug": "n64", "rom_count": 0},
+            {"id": 7, "name": "Wii", "fs_slug": "wii", "rom_count": 3}]))
         router.get("http://romm/api/roms").mock(return_value=httpx.Response(200, json={"items": ROMS, "total": 3}))
         for r in ROMS:
             router.get(f"http://romm/api/roms/{r['id']}").mock(return_value=httpx.Response(200, json=r))
@@ -103,6 +104,9 @@ def test_platform_page_flags_and_compares(app):
     c, db, uploads, _ = app
     index = c.get("/art").text
     assert "Nintendo DS" in index and "Empty" not in index
+    assert index.count("No libretro art set for this platform") == 1               # Wii only, as a note
+    assert "No libretro art set for this platform" in c.get("/art/p/7").text
+    assert 'href="/static/favicon.svg' in index and c.get("/static/favicon.svg").text.startswith("<svg")
     page = c.get("/art/p/9", params={"alt": "true"}).text
     assert page.count('class="card"') == 3
     assert "not Japanese" in page and "no cover" in page and "odd shape" in page

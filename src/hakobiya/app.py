@@ -34,7 +34,7 @@ from .genuine import Keeper, ScreenScraper, status_of
 from .manuals import Archive, ArchiveError, game_names, item_link, manual_state, search_terms, sha256_of, source_label
 from . import packages as psn
 from .processor import Processor
-from .regions import MEDIA, RegionKeeper, inside
+from .regions import AUTO, MEDIA, RegionKeeper, inside
 from .romm import Romm, RommError
 from .sender import send
 from .worker import Worker
@@ -414,7 +414,8 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
                 roms = await romm.roms(p["id"])
                 labels = [cover_source(r) for r in roms]
                 rows.append({**p, "games": len(roms), "missing": sum(1 for l, _ in labels if l == "no cover"),
-                             "not_jp": sum(1 for l, jp in labels if l != "no cover" and not jp)})
+                             "not_jp": sum(1 for l, jp in labels if l != "no cover" and not jp),
+                             "has_libretro": p["fs_slug"] in REPOS})
         except RommError as e:
             return render(request, "error.html", message=f"RomM isn't answering: {e}")
         changes = [dict(r) for r in db.all("SELECT * FROM art_changes ORDER BY id DESC LIMIT 20")]
@@ -438,8 +439,11 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
         items.sort(key=lambda i: (i["platform"], (i["name"] or "").casefold(), i["kind"]))
         changes = [dict(r) | {"label": MEDIA.get(r["kind"], r["kind"])}
                    for r in db.all("SELECT * FROM media_changes ORDER BY id DESC LIMIT 200")]
+        counts = db.one("SELECT COUNT(*) AS total, COUNT(undone_at) AS put_back FROM media_changes")
         return render(request, "art_regions.html", items=items, changes=changes, msg=msg, err=err,
-                      unasked=s.region_check)
+                      removed=counts["total"] - counts["put_back"], put_back=counts["put_back"], total=counts["total"],
+                      unasked=s.region_check, auto=[MEDIA[k] for k in MEDIA if k in AUTO],
+                      listed=[MEDIA[k] for k in MEDIA if k not in AUTO])
 
     @app.get("/art/regions/image/{rom_id}/{kind}")
     async def art_regions_image(rom_id: int, kind: str):
