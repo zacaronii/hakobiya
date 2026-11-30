@@ -71,7 +71,10 @@ def test_check_removes_only_the_automatic_kinds_and_keeps_a_backup(app):
     c, db, games, res = app
     page = c.get("/art/regions").text
     assert page.count('class="card"') == 3 and "Japanese</div>" not in page
-    assert "never runs on its own" in page                                        # the timed check is opt-in
+    assert "only runs when you press the" in page                                 # the timed check is opt-in
+    assert "<h1>Non-Japanese images in RomM</h1>" in page and "<details" not in page  # no history yet
+    assert "For you to pick <span class=\"muted\">· 1</span>" in page               # the logo
+    assert "Check now&#34; removes these <span class=\"muted\">· 2</span>" in page  # spine, title screen
     assert c.get("/art/regions/image/1/logo").content.startswith(b"\x89PNG")
     r = c.post("/art/regions/check", follow_redirects=False)
     assert "2 image(s) removed" in unquote(r.headers["location"])
@@ -86,6 +89,9 @@ def test_check_removes_only_the_automatic_kinds_and_keeps_a_backup(app):
     assert Path(rows[0]["backup_path"]).read_bytes() == b"\x89PNG box2d_side_path"
     assert c.get(f"/art/regions/removed/{rows[0]['id']}").status_code == 200
     assert "0 image(s) removed" in unquote(c.post("/art/regions/check", follow_redirects=False).headers["location"])
+    page = c.get("/art/regions").text
+    assert "Removed so far (can be put back)" in page and "· 2 removed" in page
+    assert '<details class="source history">' in page and "<details open" not in page   # collapsed by default
 
 
 def test_put_back_restores_the_image_and_the_check_leaves_it(app):
@@ -96,7 +102,9 @@ def test_put_back_restores_the_image_and_the_check_leaves_it(app):
     assert games[1]["ss_metadata"]["box2d_side_path"] == "roms/9/1/box2d_side/box2d_side.png"
     assert (res / "roms/9/1/box2d_side/box2d_side.png").read_bytes() == b"\x89PNG box2d_side_path"
     assert "0 image(s) removed" in unquote(c.post("/art/regions/check", follow_redirects=False).headers["location"])
-    assert "put back by you" in c.get("/art/regions").text
+    page = c.get("/art/regions").text
+    assert "put back by you" in page
+    assert "For you to pick <span class=\"muted\">· 2</span>" in page              # the check won't take it again
     assert c.post(f"/art/regions/undo/{change['id']}").status_code == 404
 
 

@@ -2,14 +2,16 @@
 {% block title %}Art · Hakobiya{% endblock %}
 {% block main %}
 <h1>Box art in RomM</h1>
-<p class="sub">Nothing changes on its own: open a platform, compare each cover with libretro's Japanese box, and
-  replace only the ones you pick. Replaced covers are kept so you can undo.</p>
+<p class="sub">The front cover of every game in RomM. Nothing changes on its own: open a platform, compare each
+  cover with the Japanese box from libretro's free cover sets, and replace only the ones you pick. Replaced covers
+  are kept so you can undo.</p>
 <div class="panel">
 <table>
   <tr><th>Platform</th><th class="num">Games</th><th class="num">No cover</th><th class="num">Not Japanese</th></tr>
   {% for p in platforms %}
   <tr>
-    <td><a href="/art/p/{{ p.id }}">{{ p.display_name or p.name }}</a> <span class="mono muted">{{ p.fs_slug }}</span></td>
+    <td><a href="/art/p/{{ p.id }}">{{ p.display_name or p.name }}</a> <span class="mono muted">{{ p.fs_slug }}</span>
+      {% if not p.has_libretro %}<div class="note">No libretro art set for this platform, so there is nothing to compare with.</div>{% endif %}</td>
     <td class="num">{{ p.games }}</td>
     <td class="num">{% if p.missing %}<span class="chip stamp">{{ p.missing }}</span>{% else %}0{% endif %}</td>
     <td class="num">{% if p.not_jp %}<span class="chip warn">{{ p.not_jp }}</span>{% else %}0{% endif %}</td>
@@ -17,10 +19,10 @@
   {% endfor %}
 </table>
 </div>
-<p class="sub" style="margin-top:12px">Spines, box backs, discs, logos and screens are checked too:
-  <a href="/art/regions">images from other regions</a>.</p>
+<p class="sub" style="margin-top:12px">Spines, box backs, discs, logos and screens that aren't Japanese are on their
+  own page: <a href="/art/regions">non-Japanese images in RomM</a>.</p>
 {% if changes %}
-<h2>Recent cover changes</h2>
+<h2>Covers replaced lately</h2>
 <div class="panel"><table>
   {% for c in changes %}
   <tr><td>{{ c.name }}</td><td class="muted">{{ c.source }}</td><td class="mono muted">{{ c.applied_at[:16].replace("T", " ") }}</td>
