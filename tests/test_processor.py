@@ -62,6 +62,15 @@ def test_cd_discs_become_chds_in_a_game_folder_with_an_m3u(env):
     assert not any((data / "torrents" / ".hakobiya-tmp").iterdir())          # temp files cleaned up
 
 
+def test_lettered_discs_share_a_folder_in_order(env):
+    data, lib, p = env
+    for i, d in enumerate("CAB"):
+        rel = put(data, f"Minerva_Myrient/Redump/Sega - Saturn/Game (Japan) (Disc {d}).zip",
+                  {f"Game (Japan) (Disc {d}).cue": CUE.encode(), "game.bin": b"\0" * 10})
+        assert p.run(20 + i, rel, "psx").state == "done"
+    folder = lib / "psx" / "Game (Japan)"
+    assert (folder / "Game (Japan).m3u").read_text() == "".join(f"Game (Japan) (Disc {d}).chd\n" for d in "ABC")
+
 def test_single_disc_and_psp_go_flat(env):
     data, lib, p = env
     rel = put(data, "Minerva_Myrient/Redump/Sony - PlayStation Portable/Clannad (Japan).zip", {"Clannad (Japan).iso": b"iso"})

@@ -13,6 +13,8 @@ def test_no_intro_names():
     assert (n.title, n.regions, n.tags) == ("Adian no Tsue", ["Japan"], {"Beta"})
     n = names.parse("Final Fantasy VII (Japan) (Disc 2).zip")
     assert (n.disc, n.game) == (2, "Final Fantasy VII (Japan)")
+    n = names.parse("Yu-No - Konoyo no Hate de Koi o Utau Shoujo (Japan) (Disc B).chd")
+    assert (n.disc, n.game) == (2, "Yu-No - Konoyo no Hate de Koi o Utau Shoujo (Japan)")
     n = names.parse("[BIOS] Twin Famicom (Japan) (En).zip")
     assert n.tags == {"BIOS"} and n.languages == ["En"] and n.title == "Twin Famicom"
     n = names.parse("Zelda no Densetsu (Japan, USA) (En,Ja) (Rev 1).zip")

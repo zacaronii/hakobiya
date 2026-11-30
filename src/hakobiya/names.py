@@ -41,6 +41,11 @@ def strip_ext(filename: str) -> str:
     return filename
 
 
+def disc_number(tag: str) -> int:
+    """A disc tag as a number: "2" is 2, and a lettered disc ("Disc A", "Disc B") counts from 1."""
+    return int(tag) if tag.isdigit() else ord(tag) - ord("A") + 1
+
+
 def parse(filename: str) -> Name:
     stem = strip_ext(filename.rsplit("/", 1)[-1])
     n = Name(stem=stem, title=stem)
@@ -57,13 +62,13 @@ def parse(filename: str) -> Name:
             n.regions = parts
         elif LANG_RE.match(g.replace(" ", "")):
             n.languages = g.replace(" ", "").split(",")
-        elif (d := re.fullmatch(r"Disc (\d+)", g)):
-            n.disc = int(d.group(1))
+        elif (d := re.fullmatch(r"Disc (\d+|[A-Z])", g)):
+            n.disc = disc_number(d.group(1))
         elif (r := re.fullmatch(r"Rev ([\w.]+)", g)) or (r := re.fullmatch(r"(v\d[\w.]*)", g)):
             n.rev = r.group(1)
         else:
             for tag in HIDEABLE:
                 if re.fullmatch(rf"{tag}( \d+| [\w-]+)?", g) or g == tag:
                     n.tags.add(tag)
-    n.game = re.sub(r"\s*\(Disc \d+\)", "", stem).strip()
+    n.game = re.sub(r"\s*\(Disc (?:\d+|[A-Z])\)", "", stem).strip()
     return n
