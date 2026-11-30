@@ -32,7 +32,7 @@ KINDS = {
 }
 # What "extract" takes out of the zip, and the extension it is filed under.
 EXTRACT = {"3ds": ((".3ds", ".cci"), ".3ds"), "ngc": ((".rvz",), ".rvz"), "wii": ((".rvz",), ".rvz")}
-DISC_RE = re.compile(r"\(Disc (\d+)\)")
+DISC_RE = re.compile(r"\(Disc (\d+|[A-Z])\)")
 
 
 @dataclass
@@ -148,7 +148,7 @@ class Processor:
 
     @staticmethod
     def _write_m3u(folder: Path, game: str, ext: str = ".chd") -> None:
-        discs = sorted(folder.glob(f"*{ext}"), key=lambda p: int(m.group(1)) if (m := DISC_RE.search(p.name)) else 0)
+        discs = sorted(folder.glob(f"*{ext}"), key=lambda p: names.disc_number(m.group(1)) if (m := DISC_RE.search(p.name)) else 0)
         tmp = folder / f".{game}.m3u.tmp"
         tmp.write_text("".join(p.name + "\n" for p in discs))
         tmp.replace(folder / f"{game}.m3u")
