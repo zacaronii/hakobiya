@@ -357,7 +357,7 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
                 async with QBit(s.qbit_url, s.qbit_username, s.qbit_password) as q:
                     for h in {j["infohash"] for j in live}:
                         if not await q.get("torrents/info", hashes=h):
-                            continue                 # not in qBittorrent any more; the worker says so on the job
+                            continue                 # gone, or not loaded yet; the worker says which on the job
                         for f in await q.get("torrents/files", hash=h):
                             progress[(h, f["name"])] = f["progress"]
             except Exception as e:

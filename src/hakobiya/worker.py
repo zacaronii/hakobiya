@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 
 import httpx
 
@@ -17,6 +18,9 @@ from .qbit import QBit, QBitError
 
 log = logging.getLogger(__name__)
 ACTIVE = ("sent", "downloading")
+# qBittorrent still loading after a restart lists some or none of its torrents: one is gone only after being missing
+# from this many looks over this long.
+GONE_LOOKS, GONE_SECONDS = 3, 600
 
 
 class Worker:
@@ -26,29 +30,38 @@ class Worker:
         self.romm_url, self.romm_token, self.interval = romm_url.rstrip("/"), romm_token, interval
         self.wake = asyncio.Event()
         self.last_error: str | None = None
+        self.clock = time.monotonic
+        self._missing: dict[str, tuple[float, int]] = {}         # infohash -> first missed at, looks since
 
     def set_state(self, job_id: int, state: str, note: str | None = None, target: str | None = None) -> None:
         self.db.execute("UPDATE jobs SET state=?, note=coalesce(?, note), target=coalesce(?, target), updated_at=?"
                         " WHERE id=?", (state, note, target, utcnow().isoformat(), job_id))
 
     async def follow(self) -> None:
-        """Update download states from qBittorrent. A torrent it doesn't have fails its own jobs, and one it can't answer
-        for leaves its jobs as they are; the others go on either way."""
+        """Update download states from qBittorrent. A torrent that stays missing fails its own jobs, and one it can't
+        answer for leaves its jobs as they are; the others go on either way."""
         jobs = self.db.all(f"SELECT * FROM jobs WHERE state IN ({','.join('?' * len(ACTIVE))})", ACTIVE)
         if not jobs:
             return
-        files, unanswered = {}, {}
+        files, unanswered, missing = {}, {}, set()
         async with self.make_qbit() as q:
             for h in sorted({j["infohash"] for j in jobs}):
                 try:
-                    if not await q.get("torrents/info", hashes=h):       # asked first: an unknown hash's files are a 404
-                        continue
-                    for f in await q.get("torrents/files", hash=h):
+                    # asked first: an unknown hash's files are a 404
+                    listed = await q.get("torrents/files", hash=h) if await q.get("torrents/info", hashes=h) else []
+                    if not listed:
+                        missing.add(h)
+                    for f in listed:
                         files[(h, f["name"])] = f
                 except (QBitError, httpx.HTTPError) as e:
                     unanswered[h] = e
+            try:
+                loading = bool(missing) and not await q.get("torrents/info")
+            except (QBitError, httpx.HTTPError):
+                loading = True                       # nothing to judge by this time
+        gone = self._gone(missing, unanswered.keys(), loading)
         for j in jobs:
-            if j["infohash"] in unanswered:
+            if j["infohash"] in unanswered or j["infohash"] in missing - gone:
                 continue
             f = files.get((j["infohash"], j["path"]))
             if f is None:
@@ -61,6 +74,22 @@ class Worker:
                 self.set_state(j["id"], "downloading")
         if unanswered:
             raise next(iter(unanswered.values()))
+
+    def _gone(self, missing: set[str], unanswered, loading: bool) -> set[str]:
+        """Which of the missing torrents have been so for long enough. One seen again starts over, and so do all while
+        qBittorrent lists no torrents at all."""
+        if loading:
+            self._missing.clear()
+            return set()
+        self._missing = {h: m for h, m in self._missing.items() if h in missing or h in unanswered}
+        now, gone = self.clock(), set()
+        for h in missing:
+            since, looks = self._missing.get(h, (now, 0))
+            self._missing[h] = (since, looks + 1)
+            if looks + 1 >= GONE_LOOKS and now - since >= GONE_SECONDS:
+                gone.add(h)
+                del self._missing[h]
+        return gone
 
     async def process(self) -> set[str]:
         """File every ready job; returns the platform folders that changed."""

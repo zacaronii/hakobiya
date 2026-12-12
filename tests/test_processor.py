@@ -230,7 +230,7 @@ def qbit_with(torrents: dict, broken=()):
         if h in broken:
             return httpx.Response(500)
         if path == "torrents/info":
-            return httpx.Response(200, json=[{"hash": h}] if h in torrents else [])
+            return httpx.Response(200, json=[{"hash": x} for x in torrents if h in (None, x)])
         if path == "torrents/files":
             return httpx.Response(200, json=torrents[h]) if h in torrents else httpx.Response(404)
         return httpx.Response(204)
@@ -250,7 +250,7 @@ async def test_one_torrent_that_is_gone_or_broken_does_not_stop_the_others(env, 
         await w.tick()
     gone, here = db.all("SELECT * FROM jobs ORDER BY idx")
     assert here["state"] == "done" and (lib / "fds" / "Zelda (Japan).zip").exists()
-    assert (gone["state"], gone["note"]) == (("downloading", None) if broken else ("failed", "not in qBittorrent any more"))
+    assert (gone["state"], gone["note"]) == ("downloading", None)             # gone or not, one look decides nothing
 
 
 async def test_a_scan_romm_missed_is_asked_for_again(env):
@@ -266,3 +266,35 @@ async def test_a_scan_romm_missed_is_asked_for_again(env):
         assert scan.call_count == 2 and b'"fds"' in scan.calls[1].request.content
         await w.tick()
         assert scan.call_count == 2                                                 # once answered, not again
+
+
+async def test_a_job_fails_only_once_its_torrent_has_been_gone_for_a_while(env):
+    data, lib, p = env
+    path, now = "Minerva_Myrient/Gone (Japan).zip", [0.0]
+    mine, other = {"gone": [{"name": path, "progress": 0.5, "priority": 1}]}, {"other": []}
+    there: dict = {}
+    db = worker_db((path, "gone", "downloading"))
+    w = Worker(db, p, qbit_with(there))
+    w.clock = lambda: now[0]
+
+    async def look(at_minute: float, torrents: dict) -> str:
+        now[0] = at_minute * 60
+        there.clear()
+        there.update(torrents)
+        await w.tick()
+        return db.one("SELECT state FROM jobs")["state"]
+
+    for minute in range(0, 40, 5):                               # still loading after its own restart: lists nothing
+        assert await look(minute, {}) == "downloading"
+    for minute in (40, 40.1, 40.2, 45, 49):                      # many looks, but not over ten minutes
+        assert await look(minute, other) == "downloading"
+    assert await look(49.5, mine) == "downloading"               # back again, so the count starts over
+    assert await look(50, other) == "downloading"
+    assert await look(61, other) == "downloading"                # ten minutes, but only two looks
+    assert await look(61.5, {}) == "downloading"                 # restarted once more: starts over too
+    assert await look(62, {"gone": [], **other}) == "downloading"          # listed, its files not loaded yet
+    assert await look(67, other) == "downloading"
+    assert await look(72.5, other) == "failed"
+    assert db.one("SELECT note FROM jobs")["note"] == "not in qBittorrent any more"
+    db.execute("UPDATE jobs SET state='sent'")                   # Retry: a fresh ten minutes
+    assert await look(73, other) == "sent"
