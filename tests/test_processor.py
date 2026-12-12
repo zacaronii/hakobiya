@@ -113,6 +113,56 @@ def test_problems_are_reported_not_hidden(env):
     assert p.run(8, rel, "psx").state == "waiting_space"
 
 
+def test_a_playlist_is_only_written_for_a_filed_disc_and_never_over_someone_elses(env):
+    data, lib, p = env
+    folder = lib / "psx" / "Game (Japan)"
+    folder.mkdir(parents=True)
+    playlist = folder / "Game (Japan).m3u"
+    playlist.write_text("Game (Japan) (Disc 1).cue\nGame (Japan) (Disc 2).cue\n")
+    rel = [put(data, f"a/Game (Japan) (Disc {d}).zip", {"g.cue": CUE.encode()}) for d in (1, 2)]
+    assert p.run(1, rel[0], "psx").state == "done"
+    assert playlist.read_text().endswith("(Disc 2).cue\n")
+    playlist.unlink()
+    good, p.chdman = p.chdman, "false"
+    assert p.run(2, rel[1], "psx").state == "failed" and not playlist.exists()
+    p.chdman = good
+    assert p.run(2, rel[1], "psx").state == "done"
+    assert playlist.read_text().splitlines() == ["Game (Japan) (Disc 1).chd", "Game (Japan) (Disc 2).chd"]
+
+
+def test_a_damaged_or_encrypted_zip_fails_its_job(env):
+    data, lib, p = env
+    rel = put(data, "a/Bad (Japan).zip")
+    path = data / "torrents" / rel
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("g.cue", CUE * 50)
+    whole = path.read_bytes()
+    damaged = bytearray(whole)
+    damaged[36:38] = b"\xff\xff"                                            # inside the packed data
+    encrypted = bytearray(whole)
+    encrypted[6] |= 1                                                        # the flag, in both of the zip's headers
+    encrypted[whole.index(b"PK\x01\x02") + 8] |= 1
+    for data_ in (damaged, encrypted):
+        path.write_bytes(data_)
+        assert p.run(1, rel, "psx").state == "failed"
+
+
+def test_a_move_cut_short_leaves_nothing_under_the_games_name(env, monkeypatch):
+    data, lib, p = env
+    rel = put(data, "a/Solo (Japan).zip", {"g.cue": CUE.encode()})
+
+    def cut_short(src, dst, *a, **kw):                                       # another file system: a copy, then killed
+        Path(dst).write_bytes(b"C")
+        raise KeyboardInterrupt
+    with monkeypatch.context() as m:
+        m.setattr("hakobiya.processor.shutil.move", cut_short)
+        with pytest.raises(KeyboardInterrupt):
+            p.run(1, rel, "psx")
+    out = p.run(1, rel, "psx")
+    assert out.state == "done" and Path(out.target).read_bytes() == b"CHD"
+    assert [x.name for x in (lib / "psx").iterdir()] == ["Solo (Japan).chd"]
+
+
 class FakeQ:
     def __init__(self, files):
         self.files = files
