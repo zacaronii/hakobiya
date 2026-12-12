@@ -10,7 +10,7 @@
   <span class="mono muted">{{ set.infohash[:12] }}</span>
 </div>
 {% if msg %}<div class="banner ok">{{ msg }} <a href="/queue">See what was sent</a></div>{% endif %}
-{% if err %}<div class="banner">Couldn't send: {{ err }}. Nothing in the basket was lost.</div>{% endif %}
+{% if err %}<div class="banner">Couldn't send: {{ err }}. The basket below is kept.</div>{% endif %}
 {% if qerr %}<div class="banner">qBittorrent isn't answering ({{ qerr }}), so download states aren't shown.</div>{% endif %}
 {% if qt %}<p><span class="chip stamp">in qBittorrent</span> <span class="muted">this exact torrent: files you picked before are marked</span></p>
 {% elif other %}<div class="banner">qBittorrent has a different torrent for this set folder ({{ other.hash[:12] }}). Its file states aren't shown here.</div>{% endif %}
@@ -35,7 +35,7 @@
   <button>Filter</button>
 </form>
 
-<div class="basket" id="basket" data-set="{{ set.name }}">
+<div class="basket" id="basket" data-set="{{ set.name }}" data-torrent="{{ set.infohash }}">
   <span><b id="bcount">{{ basket.count }}</b> picked · <b id="bsize">{{ basket.size_text }}</b></span>
   <form method="post" action="/pick/all">
     <input type="hidden" name="set" value="{{ set.name }}"><input type="hidden" name="back" value="{{ query }}">
@@ -84,7 +84,8 @@
   const boxes = [...document.querySelectorAll("input.pick")], page = document.getElementById("pagebox");
   async function pick(ids, on) {
     const r = await fetch("/pick", {method: "POST", headers: {"Content-Type": "application/json"},
-                                    body: JSON.stringify({set, idx: ids, on})});
+                                    body: JSON.stringify({set, idx: ids, on, infohash: box.dataset.torrent})});
+    if (r.status === 409) { alert("Minerva changed this set since the page was opened. It loads again now."); location.reload(); return; }
     if (!r.ok) { alert("Couldn't update the basket"); return; }
     const b = await r.json();
     document.getElementById("bcount").textContent = b.count;

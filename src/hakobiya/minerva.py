@@ -129,7 +129,11 @@ class Minerva:
         return t
 
     def _load_files(self, name: str, t: torrent.Torrent, path: Path) -> None:
+        # Ticks are kept by place in the set, and a changed set moves the places: carry them over by path.
+        ticked = {r["path"] for r in self.db.all("SELECT f.path FROM picks p JOIN files f ON f.set_name=p.set_name"
+                                                 " AND f.idx=p.idx WHERE p.set_name=?", (name,))}
         self.db.execute("BEGIN")
+        self.db.execute("DELETE FROM picks WHERE set_name=?", (name,))
         self.db.execute("DELETE FROM files WHERE set_name=?", (name,))
         for f in t.files:
             fn = f.path.rsplit("/", 1)[-1]
@@ -139,6 +143,8 @@ class Minerva:
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (name, f.index, f.path, fn, f.size, n.title, n.game, json.dumps(n.regions), json.dumps(n.languages),
                  json.dumps(sorted(n.tags)), n.disc, n.rev))
+            if f.path in ticked:
+                self.db.execute("INSERT INTO picks(set_name, idx) VALUES (?,?)", (name, f.index))
         self.db.execute("UPDATE sets SET torrent_path=?, infohash=?, file_count=?, total_size=?, opened_at=? WHERE name=?",
                         (str(path), t.infohash, len(t.files), t.size, utcnow().isoformat(), name))
         self.db.execute("COMMIT")

@@ -22,16 +22,16 @@ ORIGIN = {"origin": "http://testserver", "x-hakobiya-key": "k", "x-authentik-use
 class FakeQBit:
     """Just enough of qBittorrent's WebAPI, with the state the tests check."""
 
-    def __init__(self, has_set=False, state="uploading", on=()):
-        self.torrents = {}
+    def __init__(self, has_set=False, state="uploading", on=(), t=T):
+        self.t, self.torrents = t, {}
         self.calls = []
         if has_set:
             self._load(state, on)
 
     def _load(self, state, on=()):
-        self.torrents[T.infohash] = {"hash": T.infohash, "name": T.name, "state": state, "tags": "",
+        self.torrents[self.t.infohash] = {"hash": self.t.infohash, "name": self.t.name, "state": state, "tags": "",
                                      "files": [{"index": f.index, "name": f.path, "priority": 1 if f.index in on else 0,
-                                                "progress": 0.0} for f in T.files]}
+                                                "progress": 0.0} for f in self.t.files]}
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/api/v2/")
@@ -49,8 +49,8 @@ class FakeQBit:
             return httpx.Response(200, json=self.torrents[request.url.params["hash"]]["files"])
         if path == "torrents/add":
             assert b'name="stopped"' in request.content and b"Minerva_Myrient" in request.content
-            self._load("stoppedDL", on=range(len(T.files)))          # qBittorrent adds with every file on
-            self.torrents[T.infohash]["tags"] = "hakobiya"
+            self._load("stoppedDL", on=range(len(self.t.files)))          # qBittorrent adds with every file on
+            self.torrents[self.t.infohash]["tags"] = "hakobiya"
             return httpx.Response(200, text="Ok.")
         if path == "torrents/filePrio":
             t = self.torrents[one("hash")]
@@ -65,7 +65,7 @@ class FakeQBit:
         return httpx.Response(404)
 
     def on(self):
-        return sorted(f["index"] for f in self.torrents[T.infohash]["files"] if f["priority"] > 0)
+        return sorted(f["index"] for f in self.torrents[self.t.infohash]["files"] if f["priority"] > 0)
 
 
 @pytest.fixture
