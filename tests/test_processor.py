@@ -9,6 +9,7 @@ import respx
 
 from hakobiya.db import DB
 from hakobiya.processor import Processor
+from hakobiya.qbit import QBit, QBitError
 from hakobiya.worker import Worker
 
 CUE = 'FILE "game.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n'
@@ -156,3 +157,62 @@ def test_wii_rvz_is_extracted(env):
     rel = put(data, f"{base}/Made Up Game (Japan).zip", {"Made Up Game (Japan).rvz": b"RVZ\x01"})
     out = p.run(7, rel, "wii")
     assert out.state == "done" and (lib / "wii" / "Made Up Game (Japan).rvz").read_bytes() == b"RVZ\x01"
+
+
+FDS_SET = "No-Intro - Nintendo - Family Computer Disk System (FDS)"
+
+
+def worker_db(*jobs) -> DB:
+    """A database with jobs (path, infohash, state) of one set."""
+    db = DB(":memory:")
+    db.execute("INSERT INTO sets(name, href, source, platform) VALUES (?, 'x', 'No-Intro', ?)",
+               (FDS_SET, FDS_SET.removeprefix("No-Intro - ")))
+    for i, (path, h, state) in enumerate(jobs):
+        db.execute("INSERT INTO jobs(set_name, idx, path, size, infohash, state, created_at, updated_at)"
+                   " VALUES (?,?,?,3,?,?, 'now', 'now')", (FDS_SET, i, path, h, state))
+    return db
+
+
+def qbit_with(torrents: dict, broken=()):
+    """qBittorrent with these torrents (hash -> files), answering 404 for the files of one it doesn't have."""
+    def handle(request):
+        path, h = request.url.path.removeprefix("/api/v2/"), request.url.params.get("hash") or request.url.params.get("hashes")
+        if h in broken:
+            return httpx.Response(500)
+        if path == "torrents/info":
+            return httpx.Response(200, json=[{"hash": h}] if h in torrents else [])
+        if path == "torrents/files":
+            return httpx.Response(200, json=torrents[h]) if h in torrents else httpx.Response(404)
+        return httpx.Response(204)
+    return lambda: QBit("http://qbit", "u", "p", httpx.AsyncClient(transport=httpx.MockTransport(handle)))
+
+
+@pytest.mark.parametrize("broken", [(), ("gone",)])
+async def test_one_torrent_that_is_gone_or_broken_does_not_stop_the_others(env, broken):
+    data, lib, p = env
+    rel = put(data, "Minerva_Myrient/Zelda (Japan).zip")
+    db = worker_db(("Minerva_Myrient/Gone (Japan).zip", "gone", "downloading"), (rel, "here", "sent"))
+    w = Worker(db, p, qbit_with({"here": [{"name": rel, "progress": 1, "priority": 1}]}, broken))
+    if broken:
+        with pytest.raises(QBitError):                           # still shown on the Sent page
+            await w.tick()
+    else:
+        await w.tick()
+    gone, here = db.all("SELECT * FROM jobs ORDER BY idx")
+    assert here["state"] == "done" and (lib / "fds" / "Zelda (Japan).zip").exists()
+    assert (gone["state"], gone["note"]) == (("downloading", None) if broken else ("failed", "not in qBittorrent any more"))
+
+
+async def test_a_scan_romm_missed_is_asked_for_again(env):
+    data, lib, p = env
+    db = worker_db((put(data, "Minerva_Myrient/Zelda (Japan).zip"), "here", "ready"))
+    w = Worker(db, p, qbit_with({}), "http://romm", "tok")
+    with respx.mock() as router:
+        scan = router.post("http://romm/api/tasks/scan").mock(return_value=httpx.Response(502))
+        with pytest.raises(httpx.HTTPStatusError):
+            await w.tick()
+        scan.mock(return_value=httpx.Response(200, json={}))
+        await Worker(db, p, qbit_with({}), "http://romm", "tok").tick()             # also after a restart
+        assert scan.call_count == 2 and b'"fds"' in scan.calls[1].request.content
+        await w.tick()
+        assert scan.call_count == 2                                                 # once answered, not again

@@ -171,3 +171,16 @@ def test_a_qbittorrent_error_keeps_the_basket(make):
     r = c.post("/send", data={"set": FDS, "back": ""}, follow_redirects=False)
     assert "err=" in r.headers["location"]
     assert db.one("SELECT count(*) n FROM picks")["n"] == 1 and db.one("SELECT count(*) n FROM jobs")["n"] == 0
+
+
+def test_the_sent_page_shows_progress_while_another_torrent_is_gone(make):
+    fake = FakeQBit(has_set=True, on={1})
+    fake.torrents[T.infohash]["files"][1]["progress"] = 0.42
+    handle = fake.handle
+    fake.handle = lambda r: httpx.Response(404) if r.url.params.get("hash") == "gone" else handle(r)
+    c, db, _ = make(fake)
+    for i, (path, h) in enumerate([("a/Gone (Japan).zip", "gone"), (T.files[1].path, T.infohash)]):
+        db.execute("INSERT INTO jobs(set_name, idx, path, size, infohash, state, created_at, updated_at)"
+                   " VALUES ('s',?,?,1,?,'downloading','a','a')", (i, path, h))
+    page = c.get("/queue").text
+    assert "HTTP 404" not in page and "42" in page
