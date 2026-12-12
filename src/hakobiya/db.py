@@ -76,6 +76,19 @@ SCHEMA = [
         infohash TEXT NOT NULL, state TEXT NOT NULL, note TEXT, pages INTEGER, pdf_path TEXT, asked_by TEXT,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (set_name, idx));
     """,
+    # v10: a sent file is known by its path. Its place in the set (idx, kept as it was when sent) moves when Minerva
+    # changes the set. Where one path was sent under two places, the later row stays
+    """
+    CREATE TABLE jobs_by_path (
+        id INTEGER PRIMARY KEY, set_name TEXT NOT NULL, idx INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
+        infohash TEXT NOT NULL, state TEXT NOT NULL, note TEXT, sent_by TEXT, created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL, target TEXT, UNIQUE (set_name, path));
+    INSERT OR IGNORE INTO jobs_by_path
+        SELECT id, set_name, idx, path, size, infohash, state, note, sent_by, created_at, updated_at, target
+        FROM jobs ORDER BY updated_at DESC, id DESC;
+    DROP TABLE jobs;
+    ALTER TABLE jobs_by_path RENAME TO jobs;
+    """,
 ]
 
 

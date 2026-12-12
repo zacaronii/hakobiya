@@ -36,7 +36,7 @@ from . import packages as psn
 from .processor import Processor
 from .regions import AUTO, MEDIA, RegionKeeper, inside
 from .romm import Romm, RommError
-from .sender import send
+from .sender import UNFINISHED, send
 from .worker import Worker
 
 log = logging.getLogger(__name__)
@@ -206,7 +206,7 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
         other = None if qt else have.get(set_folder(row["source"], row["platform"]))
         qfiles = {f["name"]: f for f in await qview.files(qt["hash"])} if qt else {}
         picked = {r["idx"] for r in db.all("SELECT idx FROM picks WHERE set_name=?", (name,))}
-        sent = {r["idx"] for r in db.all("SELECT idx FROM jobs WHERE set_name=?", (name,))}
+        sent = {r["path"] for r in db.all("SELECT path FROM jobs WHERE set_name=?", (name,))}
 
         files = []
         needle = names.strip_ext(q).casefold().strip()
@@ -229,7 +229,7 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
                 continue
             files.append({**dict(f), "regions": r, "tags": sorted(tags), "in_library": inlib, "state": st,
                           "progress": qf["progress"] if qf else None, "picked": f["idx"] in picked,
-                          "sent": f["idx"] in sent})
+                          "sent": f["path"] in sent})
         return row, t, slug, qt, other, qerr, files
 
     def basket(name: str) -> dict:
@@ -267,9 +267,13 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
     # ------------------------------------------------------------- basket
     @app.post("/pick")
     async def pick(request: Request):
-        """Tick or untick files: {"set": name, "idx": [..], "on": bool}. Answers the basket total."""
+        """Tick or untick files: {"set": name, "idx": [..], "on": bool, "infohash": the page's torrent}. Answers the
+        basket total. The places in `idx` are those of the page's torrent, so a page from before a change is refused."""
         body = await request.json()
         name, on = str(body.get("set", "")), bool(body.get("on"))
+        row = db.one("SELECT infohash FROM sets WHERE name=?", (name,))
+        if row and body.get("infohash") and body["infohash"] != row["infohash"]:
+            raise HTTPException(409, "Minerva changed this set since the page was opened")
         ids = [int(i) for i in body.get("idx", [])]
         known = {r["idx"] for r in db.all("SELECT idx FROM files WHERE set_name=?", (name,))}
         if not ids or not set(ids) <= known:
@@ -300,18 +304,28 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
         form = await request.form()
         name = str(form.get("set", ""))
         back = str(form.get("back", ""))
-        picks = [r["idx"] for r in db.all("SELECT idx FROM picks WHERE set_name=? ORDER BY idx", (name,))]
-        if not picks:
+        ticked = basket(name)["count"]
+        if not ticked:
             return RedirectResponse(f"/set/{quote(name)}?{back}", status_code=303)
-        row = db.one("SELECT * FROM sets WHERE name=?", (name,))
-        t = await minerva.open_set(name)
-        data = Path(row["torrent_path"]).read_bytes()
+        try:
+            t = await minerva.open_set(name)         # may fetch a changed set, which moves or drops ticks
+        except (httpx.HTTPError, ValueError, OSError) as e:
+            why = f"the set's torrent couldn't be had from Minerva ({str(e) or type(e).__name__})"
+            return RedirectResponse(f"/set/{quote(name)}?{back}&err={quote(why)}", status_code=303)
+        picks = [r["idx"] for r in db.all("SELECT idx FROM picks WHERE set_name=? ORDER BY idx", (name,))]
+        if len(picks) < ticked:
+            why = f"Minerva changed this set, and {ticked - len(picks)} ticked file(s) aren't in it any more"
+            return RedirectResponse(f"/set/{quote(name)}?{back}&err={quote(why)}", status_code=303)
+        data = Path(db.one("SELECT torrent_path FROM sets WHERE name=?", (name,))["torrent_path"]).read_bytes()
         try:
             async with QBit(s.qbit_url, s.qbit_username, s.qbit_password) as q:
                 result = await send(q, t, data, f"Minerva_Myrient - {name}.torrent", picks)
-        except (QBitError, OSError) as e:
-            log.warning("send %s failed: %s", name, e)
-            return RedirectResponse(f"/set/{quote(name)}?{back}&err={quote(str(e))}", status_code=303)
+        except (QBitError, httpx.HTTPError, OSError) as e:
+            why = str(e) if isinstance(e, QBitError) else \
+                f"qBittorrent didn't answer ({type(e).__name__}). If the set is in it now, stopped and tagged {UNFINISHED}, " \
+                "don't start it by hand; send again to finish it"
+            log.warning("send %s failed: %s", name, why)
+            return RedirectResponse(f"/set/{quote(name)}?{back}&err={quote(why)}", status_code=303)
         qview.forget()
         now = utcnow().isoformat()
         user = request.headers.get("x-authentik-username")
@@ -319,8 +333,9 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
         for i in picks:
             f = by_idx[i]
             db.execute("INSERT INTO jobs(set_name, idx, path, size, infohash, state, sent_by, created_at, updated_at)"
-                       " VALUES (?,?,?,?,?, 'sent', ?,?,?) ON CONFLICT(set_name, idx) DO UPDATE SET"
-                       " state='sent', updated_at=excluded.updated_at",
+                       " VALUES (?,?,?,?,?, 'sent', ?,?,?) ON CONFLICT(set_name, path) DO UPDATE SET"
+                       " idx=excluded.idx, size=excluded.size, infohash=excluded.infohash, state='sent', note=NULL,"
+                       " updated_at=excluded.updated_at",
                        (name, i, f.path, f.size, t.infohash, user, now, now))
         db.execute("DELETE FROM picks WHERE set_name=?", (name,))
         worker.wake.set()
@@ -341,6 +356,8 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
             try:
                 async with QBit(s.qbit_url, s.qbit_username, s.qbit_password) as q:
                     for h in {j["infohash"] for j in live}:
+                        if not await q.get("torrents/info", hashes=h):
+                            continue                 # gone, or not loaded yet; the worker says which on the job
                         for f in await q.get("torrents/files", hash=h):
                             progress[(h, f["name"])] = f["progress"]
             except Exception as e:
@@ -549,7 +566,7 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
                 if not hit:
                     failed.append(f"#{rom_id}: no libretro cover")
                     continue
-                old = await romm.asset(r.get("path_cover_large") or "")
+                old = await romm.asset(r.get("path_cover_large") or "", to_keep=True)
                 backup = None
                 if old:
                     backup = backups / f"{rom_id}-{utcnow().strftime('%Y%m%dT%H%M%S')}.img"

@@ -407,6 +407,10 @@ class FakeQBit:
             for i in form["id"][0].split("|"):
                 self.file(int(i))["priority"] = int(form["priority"][0])
             return httpx.Response(200)
+        if path == "torrents/removeTags":
+            gone = form["tags"][0]
+            self.torrent["tags"] = ",".join(x for x in self.torrent["tags"].split(",") if x != gone)
+            return httpx.Response(200)
         if path == "torrents/start":
             return httpx.Response(200)
         if path == "torrents/delete":

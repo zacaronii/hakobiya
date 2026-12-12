@@ -97,6 +97,7 @@ def app(tmp_path):
         router.get(base + "Wide%20One%20%28Japan%29.png").mock(return_value=httpx.Response(200, content=png(290, 260)))
         router.get(url__regex=r"https://raw.githubusercontent.com/.*").mock(return_value=httpx.Response(404))
         c = TestClient(create_app(s, mv.Minerva(db, tmp_path / "t"), None, db), headers=HEAD)
+        c.router = router
         yield c, db, uploads, tmp_path
 
 
@@ -127,3 +128,15 @@ def test_apply_uploads_only_the_picked_covers_and_undo_restores(app):
     c.post(f"/art/undo/{change['id']}")
     assert len(uploads) == 2 and png(300, 500) in uploads[1][1]
     assert db.one("SELECT undone_at FROM art_changes")["undone_at"]
+
+
+def test_a_cover_is_not_replaced_when_its_old_one_cannot_be_kept(app):
+    c, db, uploads, _ = app
+    old = c.router.get(url__regex=r"http://romm/assets/romm/resources/roms/9/2/cover/(small|big)\.png.*")
+    old.mock(return_value=httpx.Response(502))
+    r = c.post("/art/apply", data={"platform": "9", "rom": ["2"]}, follow_redirects=False)
+    assert "#2: RomM didn't hand over the old cover" in unquote(r.headers["location"])
+    assert not uploads and db.one("SELECT count(*) n FROM art_changes")["n"] == 0
+    old.mock(return_value=httpx.Response(404))                                   # RomM has lost it: nothing to keep
+    c.post("/art/apply", data={"platform": "9", "rom": ["2"]})
+    assert len(uploads) == 1 and db.one("SELECT backup_path FROM art_changes")["backup_path"] is None

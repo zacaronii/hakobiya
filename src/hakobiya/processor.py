@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,10 +85,12 @@ class Processor:
             if target.exists():
                 return Outcome("exists", "already in the library; left as it is", str(target))
             out = self._convert(job_id, src, target, kind, slug)
-            if n.disc is not None:
+            if n.disc is not None and out.state == "done":
                 self._write_m3u(folder, n.game)
             return out
-        except (OSError, subprocess.SubprocessError, zipfile.BadZipFile, ValueError) as e:
+        # a damaged zip can also raise zlib.error or EOFError; an encrypted one, or one packed in an unknown way, a
+        # RuntimeError
+        except (OSError, subprocess.SubprocessError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError) as e:
             return Outcome("failed", f"{type(e).__name__}: {e}")
 
     # ------------------------------------------------------------- steps
@@ -127,7 +130,7 @@ class Processor:
                 return Outcome("failed", "chdman: " + " / ".join(tail))
             if target.exists():                      # appeared meanwhile: never overwrite
                 return Outcome("exists", "already in the library; left as it is", str(target))
-            shutil.move(str(work), str(target))
+            self._place(work, target)
             mb = target.stat().st_size / 1024 ** 2
             return Outcome("done", f"converted to CHD ({mb:,.0f} MB)", str(target))
         finally:
@@ -141,14 +144,27 @@ class Processor:
             target = folder / f"{names.strip_ext(src.name)}{ext}"
             if target.exists():
                 return Outcome("exists", "already in the library; left as it is", str(target))
-            shutil.move(str(image), str(target))
+            self._place(image, target)
             return Outcome("done", f"extracted ({target.stat().st_size / 1024 ** 3:.1f} GB)", str(target))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
     @staticmethod
+    def _place(work: Path, target: Path) -> None:
+        """Move a finished file into the library so that its name only ever stands for a whole file: across file systems
+        the move is a copy, which a restart can cut short."""
+        part = target.with_name(f".{target.name}.part")
+        shutil.move(str(work), str(part))
+        part.rename(target)
+
+    @staticmethod
     def _write_m3u(folder: Path, game: str, ext: str = ".chd") -> None:
+        """List the folder's discs. A playlist that names anything else isn't Hakobiya's, and stays as it is."""
+        listed = folder / f"{game}.m3u"
+        if listed.exists() and any(line.strip() and not line.strip().endswith(ext)
+                                   for line in listed.read_text("utf-8", "replace").splitlines()):
+            return
         discs = sorted(folder.glob(f"*{ext}"), key=lambda p: names.disc_number(m.group(1)) if (m := DISC_RE.search(p.name)) else 0)
         tmp = folder / f".{game}.m3u.tmp"
         tmp.write_text("".join(p.name + "\n" for p in discs))
-        tmp.replace(folder / f"{game}.m3u")
+        tmp.replace(listed)

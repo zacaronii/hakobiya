@@ -44,12 +44,15 @@ class Romm:
     async def rom(self, rom_id: int) -> dict:
         return await self._get(f"/roms/{rom_id}")
 
-    async def asset(self, path: str) -> bytes | None:
-        """A cover image by its RomM path (`/assets/romm/resources/...`, with RomM's `?ts=` cache buster)."""
+    async def asset(self, path: str, to_keep: bool = False) -> bytes | None:
+        """A cover image by its RomM path (`/assets/romm/resources/...`, with RomM's `?ts=` cache buster), or None.
+        `to_keep`: it is wanted as a backup, so an answer other than "there is none" is an error."""
         if not path or not path.startswith("/assets/romm/resources/"):
             return None
         base, _, query = path.partition("?")
         r = await self.http.get(self.url + quote(base) + ("?" + quote(query, safe="=&") if query else ""))
+        if to_keep and r.status_code not in (200, 404):
+            raise RommError(f"RomM didn't hand over the old cover (HTTP {r.status_code}), so it was left")
         return r.content if r.status_code == 200 else None
 
     async def set_ss_metadata(self, rom_id: int, ss_metadata: dict) -> dict:

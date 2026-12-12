@@ -113,23 +113,34 @@ class Minerva:
         if row is None:
             raise KeyError(name)
         path = Path(row["torrent_path"]) if row["torrent_path"] else None
-        if path is None or not path.exists():
+        t = None
+        if path is not None and path.exists():
+            try:
+                t = torrent.parse(path.read_bytes())
+            except torrent.TorrentError as e:
+                log.warning("the kept torrent of %s can't be read (%s); fetching it again", name, e)
+        if t is None:
             async with self.lock:
                 r = await self.client.get(CDN + row["href"])
             r.raise_for_status()
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             path = self.cache_dir / (hashlib.sha1(name.encode()).hexdigest()[:20] + ".torrent")
             t = torrent.parse(r.content)                     # check it before keeping it
-            path.write_bytes(r.content)
+            part = path.with_suffix(".part")                 # a full disk must not leave half a torrent
+            part.write_bytes(r.content)
+            part.replace(path)
             self._load_files(name, t, path)
             return t
-        t = torrent.parse(path.read_bytes())
         if not row["file_count"]:
             self._load_files(name, t, path)
         return t
 
     def _load_files(self, name: str, t: torrent.Torrent, path: Path) -> None:
+        # Ticks are kept by place in the set, and a changed set moves the places: carry them over by path.
+        ticked = {r["path"] for r in self.db.all("SELECT f.path FROM picks p JOIN files f ON f.set_name=p.set_name"
+                                                 " AND f.idx=p.idx WHERE p.set_name=?", (name,))}
         self.db.execute("BEGIN")
+        self.db.execute("DELETE FROM picks WHERE set_name=?", (name,))
         self.db.execute("DELETE FROM files WHERE set_name=?", (name,))
         for f in t.files:
             fn = f.path.rsplit("/", 1)[-1]
@@ -139,6 +150,8 @@ class Minerva:
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (name, f.index, f.path, fn, f.size, n.title, n.game, json.dumps(n.regions), json.dumps(n.languages),
                  json.dumps(sorted(n.tags)), n.disc, n.rev))
+            if f.path in ticked:
+                self.db.execute("INSERT INTO picks(set_name, idx) VALUES (?,?)", (name, f.index))
         self.db.execute("UPDATE sets SET torrent_path=?, infohash=?, file_count=?, total_size=?, opened_at=? WHERE name=?",
                         (str(path), t.infohash, len(t.files), t.size, utcnow().isoformat(), name))
         self.db.execute("COMMIT")
