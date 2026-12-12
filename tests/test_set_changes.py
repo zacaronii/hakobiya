@@ -1,6 +1,8 @@
 """Minerva changing a set that has ticks or sent files: both are about files, not about places in the list."""
-import httpx
+from pathlib import Path
 from urllib.parse import unquote
+
+import httpx
 
 from hakobiya import minerva as mv
 from hakobiya import torrent
@@ -123,3 +125,13 @@ def test_sent_files_survive_the_upgrade(tmp_path, monkeypatch):
     assert [(r["id"], r["path"], r["state"]) for r in rows] == [(2, "b.zip", "failed"), (3, "a.zip", "sent")]
     assert rows[0] == {"id": 2, "set_name": "s", "idx": 2, "path": "b.zip", "size": 5, "infohash": "h", "state": "failed",
                        "note": "n", "sent_by": "u", "created_at": "c", "updated_at": "2", "target": "t"}
+
+
+def test_a_damaged_kept_torrent_is_fetched_again(make):  # noqa: F811
+    c, db, router = opened(make, FakeQBit(), a_set("Bravo", "Charlie"))
+    c.post("/pick", json={"set": FDS, "idx": [0], "on": True})
+    kept = Path(db.one("SELECT torrent_path FROM sets WHERE name=?", (FDS,))["torrent_path"])
+    kept.write_bytes(kept.read_bytes()[:40])                    # a write cut short by a full disk
+    assert "Bravo (Japan).zip" in c.get("/set/" + FDS).text
+    assert kept.read_bytes() == a_set("Bravo", "Charlie") and ticked(db) == ["Bravo (Japan).zip"]
+    assert [p.name for p in kept.parent.iterdir()] == [kept.name]

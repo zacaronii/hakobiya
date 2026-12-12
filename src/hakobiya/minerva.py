@@ -113,17 +113,24 @@ class Minerva:
         if row is None:
             raise KeyError(name)
         path = Path(row["torrent_path"]) if row["torrent_path"] else None
-        if path is None or not path.exists():
+        t = None
+        if path is not None and path.exists():
+            try:
+                t = torrent.parse(path.read_bytes())
+            except torrent.TorrentError as e:
+                log.warning("the kept torrent of %s can't be read (%s); fetching it again", name, e)
+        if t is None:
             async with self.lock:
                 r = await self.client.get(CDN + row["href"])
             r.raise_for_status()
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             path = self.cache_dir / (hashlib.sha1(name.encode()).hexdigest()[:20] + ".torrent")
             t = torrent.parse(r.content)                     # check it before keeping it
-            path.write_bytes(r.content)
+            part = path.with_suffix(".part")                 # a full disk must not leave half a torrent
+            part.write_bytes(r.content)
+            part.replace(path)
             self._load_files(name, t, path)
             return t
-        t = torrent.parse(path.read_bytes())
         if not row["file_count"]:
             self._load_files(name, t, path)
         return t
