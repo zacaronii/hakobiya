@@ -9,6 +9,8 @@ RomM in the right format.
 - **Milestone 2 (now):** tick files into a per-set basket (kept across pages and filters; "Pick all shown" follows
   the filters), then Send: a set already in qBittorrent gets just those files switched on; a new set is added
   stopped, everything else switched off, then started. The Sent page shows progress.
+  A set that is in qBittorrent stopped and tagged `hakobiya-unfinished` was broken off while being added and still has
+  other files on: send again rather than starting it by hand.
   Files a set already has switched on in qBittorrent (a set you added there yourself) can be ticked and sent
   too: nothing is downloaded again, they are just filed.
 - **Milestone 3 (now):** finished files are filed into RomM automatically, one at a time: cartridge zips hardlinked,
