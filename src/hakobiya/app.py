@@ -36,7 +36,7 @@ from . import packages as psn
 from .processor import Processor
 from .regions import AUTO, MEDIA, RegionKeeper, inside
 from .romm import Romm, RommError
-from .sender import send
+from .sender import UNFINISHED, send
 from .worker import Worker
 
 log = logging.getLogger(__name__)
@@ -320,9 +320,12 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
         try:
             async with QBit(s.qbit_url, s.qbit_username, s.qbit_password) as q:
                 result = await send(q, t, data, f"Minerva_Myrient - {name}.torrent", picks)
-        except (QBitError, OSError) as e:
-            log.warning("send %s failed: %s", name, e)
-            return RedirectResponse(f"/set/{quote(name)}?{back}&err={quote(str(e))}", status_code=303)
+        except (QBitError, httpx.HTTPError, OSError) as e:
+            why = str(e) if isinstance(e, QBitError) else \
+                f"qBittorrent didn't answer ({type(e).__name__}). If the set is in it now, stopped and tagged {UNFINISHED}, " \
+                "don't start it by hand; send again to finish it"
+            log.warning("send %s failed: %s", name, why)
+            return RedirectResponse(f"/set/{quote(name)}?{back}&err={quote(why)}", status_code=303)
         qview.forget()
         now = utcnow().isoformat()
         user = request.headers.get("x-authentik-username")

@@ -60,6 +60,9 @@ class QBit:
     async def start(self, infohash: str) -> None:
         await self.post("torrents/start", {"hashes": infohash})
 
+    async def remove_tag(self, infohash: str, tag: str) -> None:
+        await self.post("torrents/removeTags", {"hashes": infohash, "tags": tag})
+
     async def delete(self, infohash: str) -> None:
         """Remove a torrent and the files it downloaded."""
         await self.post("torrents/delete", {"hashes": infohash, "deleteFiles": "true"})

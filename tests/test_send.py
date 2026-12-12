@@ -8,7 +8,7 @@ import respx
 from fastapi.testclient import TestClient
 
 from hakobiya import minerva as mv
-from hakobiya import torrent
+from hakobiya import qbit, torrent
 from hakobiya.app import Settings, create_app
 from hakobiya.db import DB
 from hakobiya.qbit import QBit, QBitView
@@ -50,7 +50,7 @@ class FakeQBit:
         if path == "torrents/add":
             assert b'name="stopped"' in request.content and b"Minerva_Myrient" in request.content
             self._load("stoppedDL", on=range(len(self.t.files)))          # qBittorrent adds with every file on
-            self.torrents[self.t.infohash]["tags"] = "hakobiya"
+            self.torrents[self.t.infohash]["tags"] = request.content.split(b'name="tags"\r\n\r\n', 1)[1].split(b"\r\n", 1)[0].decode()
             return httpx.Response(200, text="Ok.")
         if path == "torrents/filePrio":
             t = self.torrents[one("hash")]
@@ -58,6 +58,10 @@ class FakeQBit:
             for f in t["files"]:
                 if f["index"] in ids:
                     f["priority"] = int(one("priority"))
+            return httpx.Response(200)
+        if path == "torrents/removeTags":
+            t = self.torrents[one("hashes")]
+            t["tags"] = ", ".join(x for x in t["tags"].replace(" ", "").split(",") if x != one("tags"))
             return httpx.Response(200)
         if path == "torrents/start":
             self.torrents[one("hashes")]["state"] = "downloading"
@@ -125,6 +129,7 @@ def test_a_new_set_is_added_stopped_with_only_the_picks_on(make):
     assert r.status_code == 303 and "Sent" in r.headers["location"]
     assert fake.on() == [1, 2] and fake.torrents[T.infohash]["state"] == "downloading"
     assert fake.calls.index("torrents/start") > max(i for i, p in enumerate(fake.calls) if p == "torrents/filePrio")
+    assert fake.torrents[T.infohash]["tags"] == "hakobiya"
     assert [r["idx"] for r in db.all("SELECT idx FROM jobs ORDER BY idx")] == [1, 2]
     assert db.one("SELECT count(*) n FROM picks")["n"] == 0
     assert fake.calls.count("auth/login") == fake.calls.count("auth/logout")
@@ -184,3 +189,30 @@ def test_the_sent_page_shows_progress_while_another_torrent_is_gone(make):
                    " VALUES ('s',?,?,1,?,'downloading','a','a')", (i, path, h))
     page = c.get("/queue").text
     assert "HTTP 404" not in page and "42" in page
+
+
+@pytest.mark.parametrize("breaks_at", ["torrents/filePrio", "torrents/removeTags", "torrents/start"])
+def test_a_send_broken_off_halfway_is_finished_by_the_next(make, monkeypatch, breaks_at):
+    monkeypatch.setattr(qbit, "PRIO_BATCH", 20)
+    fake, left = FakeQBit(), [1 if breaks_at == "torrents/filePrio" else 0]       # filePrio: after the first batch
+    handle = fake.handle
+
+    def breaking(request):
+        if request.url.path.endswith(breaks_at) and left:
+            if left[0] == 0:
+                left.clear()
+                raise httpx.ReadTimeout("slow")
+            left[0] -= 1
+        return handle(request)
+    fake.handle = breaking
+    c, db, _ = make(fake)
+    c.get("/set/" + FDS)
+    c.post("/pick", json={"set": FDS, "idx": [1], "on": True})
+    r = c.post("/send", data={"set": FDS, "back": ""}, follow_redirects=False)
+    assert r.status_code == 303 and "send again" in unquote(r.headers["location"])
+    assert fake.torrents[T.infohash]["state"] == "stoppedDL"                       # never started half set up
+    assert db.one("SELECT count(*) n FROM picks")["n"] == 1 and db.one("SELECT count(*) n FROM jobs")["n"] == 0
+    c.post("/pick", json={"set": FDS, "idx": [2], "on": True})
+    assert "Sent" in c.post("/send", data={"set": FDS, "back": ""}, follow_redirects=False).headers["location"]
+    assert fake.on() == [1, 2] and fake.torrents[T.infohash]["state"] == "downloading"
+    assert fake.torrents[T.infohash]["tags"] == "hakobiya" and fake.calls.count("torrents/add") == 1
