@@ -566,7 +566,7 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
                 if not hit:
                     failed.append(f"#{rom_id}: no libretro cover")
                     continue
-                old = await romm.asset(r.get("path_cover_large") or "")
+                old = await romm.asset(r.get("path_cover_large") or "", to_keep=True)
                 backup = None
                 if old:
                     backup = backups / f"{rom_id}-{utcnow().strftime('%Y%m%dT%H%M%S')}.img"
