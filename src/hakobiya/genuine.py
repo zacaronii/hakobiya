@@ -18,7 +18,7 @@ import httpx
 
 from .db import DB
 from .minerva import utcnow
-from .romm import Romm
+from .romm import Romm, RommGone
 
 log = logging.getLogger(__name__)
 SS_API = "https://api.screenscraper.fr/api2/jeuInfos.php"
@@ -121,12 +121,24 @@ class Keeper:
         log.info("genuine Japanese scan replaced the generated art of %s", change["name"])
         return "genuine"
 
+    async def try_check(self, change) -> str:
+        """`check`, but one game's trouble doesn't stop the others: "gone" when the game isn't in RomM any more, "failed"
+        when it couldn't be checked. Its record stays, so it is looked at again."""
+        try:
+            return await self.check(change)
+        except RommGone:
+            self.db.execute("UPDATE make_changes SET checked_at=? WHERE id=?", (utcnow().isoformat(), change["id"]))
+            return "gone"
+        except Exception as e:
+            log.warning("genuine-scan check of %s failed: %s: %s", change["name"], type(e).__name__, e)
+            return "failed"
+
     async def due(self) -> list[str]:
         out = []
         for c in self.active():
             if c["checked_at"] and utcnow() - datetime.fromisoformat(c["checked_at"]) < RECHECK:
                 continue
-            out.append(await self.check(c))
+            out.append(await self.try_check(c))
             await asyncio.sleep(2)               # gentle with ScreenScraper
         return out
 

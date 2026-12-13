@@ -15,6 +15,8 @@ from hakobiya import make as maker
 from hakobiya import minerva as mv
 from hakobiya.app import Settings, create_app
 from hakobiya.db import DB
+from hakobiya.genuine import Keeper, ScreenScraper
+from hakobiya.romm import Romm
 
 HEAD = {"origin": "http://testserver", "x-hakobiya-key": "k"}
 
@@ -188,3 +190,53 @@ def test_hakobiya_restores_after_a_romm_refresh_and_hands_over_to_a_genuine_scan
     assert "hakobiya_generated" not in puts[-1] and "sspassword" not in puts[-1]["physical_url"]
     assert "support-2D%28jp%29" in puts[-1]["physical_url"] or "support-2D(jp)" in unquote(puts[-1]["physical_url"])
     assert db.one("SELECT superseded_by FROM make_changes")[0] == "ScreenScraper jp scan"
+
+
+async def no_pause(_):
+    pass
+
+
+def managed(db, *rom_ids):
+    for i in rom_ids:
+        db.execute("INSERT INTO make_changes(rom_id, platform_id, name, settings, physical_path, old_ss_metadata, applied_at)"
+                   " VALUES (?,1,?,'{}','x','{}','2026-11-20T00:00')", (i, f"game {i}"))
+
+
+def test_the_make_page_works_with_a_game_that_left_romm(app):
+    c, db, res, puts = app
+    managed(db, 404, 5, 500)
+    with respx.mock(assert_all_called=False, assert_all_mocked=False) as router:
+        router.get("http://romm/api/roms/404").mock(return_value=httpx.Response(404))
+        router.get("http://romm/api/roms/500").mock(return_value=httpx.Response(500))
+        page = c.get("/make/p/1")
+        assert page.status_code == 200 and "game 5" in page.text
+        assert "isn't in RomM any more" in page.text and "didn't answer for this game" in page.text
+        assert "/make/undo/1" not in page.text and "/make/undo/2" in page.text      # nothing left to undo it on
+        r = c.post("/make/check", data={"back": "/make/p/1"}, follow_redirects=False)
+    said = unquote(r.headers["location"])
+    assert "Checked 1: 0 replaced" in said and "1 not in RomM any more. 1 couldn't be checked" in said
+
+
+async def test_one_game_s_trouble_does_not_stop_the_scan_check(tmp_path, monkeypatch):
+    monkeypatch.setattr("hakobiya.genuine.asyncio.sleep", no_pause)
+    db, asked = DB(":memory:"), []
+    managed(db, 1, 2, 3, 4)
+
+    def romm(req):
+        i = int(req.url.path.rsplit("/", 1)[1])
+        return httpx.Response({1: 404, 2: 500}.get(i, 200), json={"id": i, "ss_id": i, "ss_metadata": {}})
+
+    def ss(req):
+        asked.append(req.url.params["gameid"])
+        if asked[-1] == "3":
+            raise httpx.ReadTimeout("too slow")
+        return httpx.Response(200, json={"response": {"jeu": {"medias": []}}})
+
+    def over(handle):
+        return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+    creds = {"dev_id": "d", "dev_password": "dp", "user": "u", "password": "p"}
+    keeper = Keeper(db, Romm("http://romm", "t", over(romm)), ScreenScraper(creds, over(ss)), tmp_path)
+    assert await keeper.due() == ["gone", "failed", "failed", "dropped"] and asked == ["3", "4"]
+    assert await keeper.due() == ["failed", "failed"]                            # the others were done for this week
+    assert len(keeper.active()) == 4                                              # a 404 drops nothing for good
