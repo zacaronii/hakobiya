@@ -370,6 +370,7 @@ class FakeQBit:
 
     def __init__(self, tags: str | None = None, on=(), t=T):
         self.t, self.torrent, self.calls, self.deleted = t, None, [], []
+        self.others = []                                         # what else it lists
         if tags is not None:
             self.load(tags, on)
 
@@ -393,7 +394,8 @@ class FakeQBit:
             return httpx.Response(204)
         if path == "torrents/info":
             mine = self.torrent and request.url.params.get("hashes", self.t.infohash) == self.t.infohash
-            return httpx.Response(200, json=[{k: v for k, v in self.torrent.items() if k != "files"}] if mine else [])
+            return httpx.Response(200, json=[{k: v for k, v in self.torrent.items() if k != "files"}] if mine else
+                                  [] if "hashes" in request.url.params else self.others)
         if path == "torrents/files":
             if not self.torrent or request.url.params["hash"] != self.t.infohash:
                 return httpx.Response(404)
@@ -657,9 +659,43 @@ def test_a_package_that_left_qbittorrent_or_was_switched_off_is_marked(env):
     e.round()
     assert (e.row(1)["state"], e.row(1)["note"]) == ("failed", "switched off in qBittorrent")
     assert e.row(0)["state"] == "downloading" and not e.fake.deleted
-    e.fake.torrent = None
+    e.fake.torrent, e.fake.others = None, [{"hash": "other"}]
+    for minute, state in ((0, "downloading"), (9, "downloading"), (11, "failed")):      # gone, not just still loading
+        e.packages.clock = lambda: minute * 60
+        e.round()
+        assert e.row(0)["state"] == state
+    assert e.row(0)["note"] == "not in qBittorrent any more"
+
+
+def test_a_package_is_still_followed_after_qbittorrent_was_loading(env):
+    e = env().ready()
+    e.post("fetch", rom="1", idx="0")
+    there, e.fake.torrent = e.fake.torrent, None
+    for minute in (0, 5, 15):                                             # restarted: it lists nothing at all
+        e.packages.clock = lambda: minute * 60
+        e.round()
+    e.fake.others = [{"hash": "other"}]                                   # then the other torrents first
     e.round()
-    assert (e.row(0)["state"], e.row(0)["note"]) == ("failed", "not in qBittorrent any more")
+    assert e.row()["state"] == "downloading"
+    e.fake.torrent = there
+    e.arrive(0, with_manual())
+    e.round()
+    assert e.row()["state"] == "ready"
+
+
+def test_another_package_at_the_same_place_gets_its_own_record(env):
+    e = env().ready()
+    e.db.execute("INSERT INTO package_manuals(id, set_name, idx, path, size, infohash, state, pages, pdf_path, created_at,"
+                 " updated_at) VALUES (7, ?, 0, 'PS one Classics/Moon Garden 2 (Japan).zip', 1, 'old', 'ready', 5, ?, 'a', 'a')",
+                 (packages.PS1.name, str(e.config / "package-manuals" / "psn-7.pdf")))   # fetched before the set changed
+    (e.config / "package-manuals").mkdir()
+    (e.config / "package-manuals" / "psn-7.pdf").write_bytes(OLD)
+    assert 'value=":psn/7"' in e.page()                                   # still known, at its new place
+    e.post("fetch", rom="1", idx="0")
+    rows = {r["path"].rsplit("/", 1)[-1]: r for r in e.db.all("SELECT * FROM package_manuals")}
+    assert rows["Moon Garden 2 (Japan).zip"]["id"] == 7 and rows["Moon Garden 2 (Japan).zip"]["state"] == "ready"
+    assert rows["Moon Garden (Japan).zip"]["state"] == "downloading" and len(rows) == 2
+    assert 'value=":psn/7"' in e.page()
 
 
 def test_a_list_that_changed_since_the_page_was_made_sends_nothing(env):

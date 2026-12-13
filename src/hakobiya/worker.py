@@ -14,13 +14,10 @@ from .db import DB
 from .library import platform_slug
 from .minerva import utcnow
 from .processor import Processor
-from .qbit import QBit, QBitError
+from .qbit import Absent, QBit, QBitError
 
 log = logging.getLogger(__name__)
 ACTIVE = ("sent", "downloading")
-# qBittorrent still loading after a restart lists some or none of its torrents: one is gone only after being missing
-# from this many looks over this long.
-GONE_LOOKS, GONE_SECONDS = 3, 600
 
 
 class Worker:
@@ -31,7 +28,7 @@ class Worker:
         self.wake = asyncio.Event()
         self.last_error: str | None = None
         self.clock = time.monotonic
-        self._missing: dict[str, tuple[float, int]] = {}         # infohash -> first missed at, looks since
+        self._absent = Absent()
 
     def set_state(self, job_id: int, state: str, note: str | None = None, target: str | None = None) -> None:
         self.db.execute("UPDATE jobs SET state=?, note=coalesce(?, note), target=coalesce(?, target), updated_at=?"
@@ -59,7 +56,7 @@ class Worker:
                 loading = bool(missing) and not await q.get("torrents/info")
             except (QBitError, httpx.HTTPError):
                 loading = True                       # nothing to judge by this time
-        gone = self._gone(missing, unanswered.keys(), loading)
+        gone = self._absent.look(missing, loading, self.clock(), unanswered)
         for j in jobs:
             if j["infohash"] in unanswered or j["infohash"] in missing - gone:
                 continue
@@ -74,22 +71,6 @@ class Worker:
                 self.set_state(j["id"], "downloading")
         if unanswered:
             raise next(iter(unanswered.values()))
-
-    def _gone(self, missing: set[str], unanswered, loading: bool) -> set[str]:
-        """Which of the missing torrents have been so for long enough. One seen again starts over, and so do all while
-        qBittorrent lists no torrents at all."""
-        if loading:
-            self._missing.clear()
-            return set()
-        self._missing = {h: m for h, m in self._missing.items() if h in missing or h in unanswered}
-        now, gone = self.clock(), set()
-        for h in missing:
-            since, looks = self._missing.get(h, (now, 0))
-            self._missing[h] = (since, looks + 1)
-            if looks + 1 >= GONE_LOOKS and now - since >= GONE_SECONDS:
-                gone.add(h)
-                del self._missing[h]
-        return gone
 
     async def process(self) -> set[str]:
         """File every ready job; returns the platform folders that changed."""

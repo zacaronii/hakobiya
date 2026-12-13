@@ -30,6 +30,7 @@ import asyncio
 import io
 import logging
 import struct
+import time
 import zipfile
 import zlib
 from dataclasses import dataclass
@@ -48,7 +49,7 @@ from . import pdf
 from .db import DB
 from .manuals import name_match
 from .minerva import utcnow
-from .qbit import QBitError
+from .qbit import Absent, QBitError
 from .sender import TAG as SENT_TAG, send
 
 log = logging.getLogger(__name__)
@@ -360,6 +361,8 @@ class Packages:
         self.db, self.key_file, self.out_dir, self.data_root = db, key_file, out_dir, data_root
         self.make_qbit, self.interval = make_qbit, interval       # () -> QBit
         self.wake = asyncio.Event()
+        self.clock = time.monotonic
+        self._absent = Absent()
 
     def keys(self) -> Keys | None:
         return load_keys(self.key_file)
@@ -387,8 +390,7 @@ class Packages:
             match = name_match(names, f["filename"])
             if not match:
                 continue
-            row = self.db.one("SELECT * FROM package_manuals WHERE set_name=? AND idx=? AND path=?",
-                              (s.name, f["idx"], f["path"]))
+            row = self.db.one("SELECT * FROM package_manuals WHERE set_name=? AND path=?", (s.name, f["path"]))
             if row and row["state"] == "ready" and self.pdf(row["id"]) is None:
                 row = None                           # its PDF is gone: as if never fetched
             out.append({**dict(f), "match": match, "row": dict(row) if row else None})
@@ -412,8 +414,8 @@ class Packages:
             await send(q, t, data, f"Minerva_Myrient - {s.name}.torrent", [idx], tags=f"{SENT_TAG},{TAG}")
         now = utcnow().isoformat()
         self.db.execute("INSERT INTO package_manuals(set_name, idx, path, size, infohash, state, asked_by, created_at,"
-                        " updated_at) VALUES (?,?,?,?,?, 'downloading', ?,?,?) ON CONFLICT(set_name, idx) DO UPDATE SET"
-                        " path=excluded.path, size=excluded.size, infohash=excluded.infohash, state='downloading',"
+                        " updated_at) VALUES (?,?,?,?,?, 'downloading', ?,?,?) ON CONFLICT(set_name, path) DO UPDATE SET"
+                        " idx=excluded.idx, size=excluded.size, infohash=excluded.infohash, state='downloading',"
                         " note=NULL, pages=NULL, pdf_path=NULL, asked_by=excluded.asked_by, updated_at=excluded.updated_at",
                         (s.name, idx, f["path"], f["size"], t.infohash, user, now, now))
         self.wake.set()
@@ -477,11 +479,16 @@ class Packages:
         """Read the packages that have arrived, then remove what was fetched only for them."""
         rows = self.db.all("SELECT * FROM package_manuals WHERE state='downloading' ORDER BY id")
         if not rows:
+            self._absent.look(set(), False, 0)                   # nothing followed: an earlier count is over
             return
         async with self.make_qbit() as q:
+            missing = set()
             for infohash in sorted({r["infohash"] for r in rows}):
                 there = await q.get("torrents/info", hashes=infohash)    # asked first: an unknown hash's files are a 404
                 files = {f["name"]: f for f in await q.get("torrents/files", hash=infohash)} if there else {}
+                if not files:
+                    missing.add(infohash)
+                    continue
                 read = []
                 for r in (r for r in rows if r["infohash"] == infohash):
                     f = files.get(r["path"])
@@ -495,6 +502,10 @@ class Packages:
                 if read and await self._tidy(q, infohash) == "kept":
                     self.db.execute(f"UPDATE package_manuals SET note=? WHERE id IN ({','.join('?' * len(read))})",
                                     ("The package stays in qBittorrent, where the set is used for other things.", *read))
+            loading = bool(missing) and not await q.get("torrents/info")
+        gone = self._absent.look(missing, loading, self.clock())
+        for r in (r for r in rows if r["infohash"] in gone):
+            self._set(r["id"], "failed", "not in qBittorrent any more")
 
     async def run(self) -> None:
         while True:

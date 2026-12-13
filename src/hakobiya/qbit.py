@@ -88,6 +88,34 @@ class QBit:
             await asyncio.sleep(1)
 
 
+# qBittorrent still loading after a restart lists some or none of its torrents: one is gone only after being missing
+# from this many looks over this long.
+GONE_LOOKS, GONE_SECONDS = 3, 600
+
+
+class Absent:
+    """Tells a torrent that is gone from one qBittorrent hasn't loaded yet."""
+
+    def __init__(self):
+        self._missing: dict[str, tuple[float, int]] = {}         # infohash -> first missed at, looks since
+
+    def look(self, missing: set[str], loading: bool, now: float, unanswered=()) -> set[str]:
+        """Which of the torrents missing from this look have been so for long enough. One seen again starts over, and so
+        do all while qBittorrent lists no torrents at all (`loading`)."""
+        if loading:
+            self._missing.clear()
+            return set()
+        self._missing = {h: m for h, m in self._missing.items() if h in missing or h in unanswered}
+        gone = set()
+        for h in missing:
+            since, looks = self._missing.get(h, (now, 0))
+            self._missing[h] = (since, looks + 1)
+            if looks + 1 >= GONE_LOOKS and now - since >= GONE_SECONDS:
+                gone.add(h)
+                del self._missing[h]
+        return gone
+
+
 class QBitView:
     """Read-only lookups for the browser pages, cached for a short while so paging through a set doesn't log in on
     every click."""
