@@ -14,6 +14,10 @@ class RommError(RuntimeError):
     pass
 
 
+class RommGone(RommError):
+    """RomM has no such game (any more)."""
+
+
 class Romm:
     def __init__(self, url: str, token: str, client: httpx.AsyncClient | None = None):
         self.url = url.rstrip("/")
@@ -42,7 +46,12 @@ class Romm:
             offset += len(items)
 
     async def rom(self, rom_id: int) -> dict:
-        return await self._get(f"/roms/{rom_id}")
+        r = await self.http.get(f"{self.url}/api/roms/{rom_id}")
+        if r.status_code == 404:
+            raise RommGone(f"RomM has no game #{rom_id} any more")
+        if r.status_code != 200:
+            raise RommError(f"RomM /roms/{rom_id}: HTTP {r.status_code}")
+        return r.json()
 
     async def asset(self, path: str, to_keep: bool = False) -> bytes | None:
         """A cover image by its RomM path (`/assets/romm/resources/...`, with RomM's `?ts=` cache buster), or None.

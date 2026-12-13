@@ -89,6 +89,18 @@ SCHEMA = [
     DROP TABLE jobs;
     ALTER TABLE jobs_by_path RENAME TO jobs;
     """,
+    # v11: a fetched package is known by its path as well, so another one that takes its place in the set gets its own row
+    """
+    CREATE TABLE package_manuals_by_path (
+        id INTEGER PRIMARY KEY, set_name TEXT NOT NULL, idx INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
+        infohash TEXT NOT NULL, state TEXT NOT NULL, note TEXT, pages INTEGER, pdf_path TEXT, asked_by TEXT,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (set_name, path));
+    INSERT OR IGNORE INTO package_manuals_by_path
+        SELECT id, set_name, idx, path, size, infohash, state, note, pages, pdf_path, asked_by, created_at, updated_at
+        FROM package_manuals ORDER BY updated_at DESC, id DESC;
+    DROP TABLE package_manuals;
+    ALTER TABLE package_manuals_by_path RENAME TO package_manuals;
+    """,
 ]
 
 

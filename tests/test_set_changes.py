@@ -127,6 +127,21 @@ def test_sent_files_survive_the_upgrade(tmp_path, monkeypatch):
                        "note": "n", "sent_by": "u", "created_at": "c", "updated_at": "2", "target": "t"}
 
 
+def test_fetched_packages_survive_the_upgrade(tmp_path, monkeypatch):
+    path = tmp_path / "h.db"
+    monkeypatch.setattr("hakobiya.db.SCHEMA", SCHEMA[:10])
+    db = DB(path)
+    for i, (idx, p, at) in enumerate([(1, "a.zip", "1"), (2, "b.zip", "2"), (3, "a.zip", "3")], 1):
+        db.execute("INSERT INTO package_manuals(id, set_name, idx, path, size, infohash, state, note, pages, pdf_path,"
+                   " asked_by, created_at, updated_at) VALUES (?,'s',?,?,5,'h','ready','n',7,'f.pdf','u','c',?)", (i, idx, p, at))
+    db.conn.close()
+    monkeypatch.undo()
+    rows = [dict(r) for r in DB(path).all("SELECT * FROM package_manuals ORDER BY id")]
+    assert [(r["id"], r["path"]) for r in rows] == [(2, "b.zip"), (3, "a.zip")]
+    assert rows[0] == {"id": 2, "set_name": "s", "idx": 2, "path": "b.zip", "size": 5, "infohash": "h", "state": "ready",
+                       "note": "n", "pages": 7, "pdf_path": "f.pdf", "asked_by": "u", "created_at": "c", "updated_at": "2"}
+
+
 def test_a_damaged_kept_torrent_is_fetched_again(make):  # noqa: F811
     c, db, router = opened(make, FakeQBit(), a_set("Bravo", "Charlie"))
     c.post("/pick", json={"set": FDS, "idx": [0], "on": True})

@@ -72,8 +72,10 @@
             {% if c.checked_at %}<span class="muted" style="font-size:12px">no genuine scan yet ({{ c.checked_at[:10] }})</span>{% endif %}
           {% elif c.live in ("overwritten", "dropped") %}<span class="chip stamp">{{ "RomM replaced it with another region's scan" if c.live == "overwritten" else "RomM dropped it" }}</span>
             <form method="post" action="/make/restore/{{ c.id }}" style="display:inline"><button style="padding:2px 10px;font-size:12px">Restore</button></form>
+          {% elif c.live == "gone" %}<span class="chip">the game isn't in RomM any more</span>
+          {% elif c.live == "unknown" %}<span class="chip stamp">RomM didn't answer for this game</span>
           {% endif %}</td>
-      <td>{% if not c.undone_at and not c.superseded_at %}
+      <td>{% if not c.undone_at and not c.superseded_at and c.live != "gone" %}
         <form method="post" action="/make/undo/{{ c.id }}"><button class="ghost" style="padding:2px 10px;font-size:12px">Undo</button></form>{% endif %}</td></tr>
   {% endfor %}
 </table></div>

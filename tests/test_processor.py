@@ -79,6 +79,20 @@ def test_single_disc_and_psp_go_flat(env):
     assert out.state == "done" and Path(out.target) == lib / "psp" / "Clannad (Japan).chd"
 
 
+@pytest.mark.parametrize("image, command", [("iso", "createdvd"), ("cue", "createcd"), ("CUE", "createcd")])
+def test_playstation_2_games_come_on_dvd_or_cd(env, tmp_path, image, command):
+    data, lib, p = env
+    asked = tmp_path / "asked"
+    p.chdman = str(tmp_path / "noting")
+    Path(p.chdman).write_text(f'#!/bin/sh\necho "$*" > "{asked}"\nexec "{tmp_path / "chdman"}" "$@"\n')
+    Path(p.chdman).chmod(0o755)
+    rel = put(data, "Minerva_Myrient/Redump/Sony - PlayStation 2/Fantavision (Japan).zip",
+              {f"Fantavision (Japan).{image}": CUE.encode(), "Fantavision (Japan).bin": b"\0" * 10})
+    out = p.run(5, rel, "ps2")
+    assert out.state == "done" and (lib / "ps2" / "Fantavision (Japan).chd").exists(), out
+    assert asked.read_text().split()[0] == command and f"(Japan).{image}" in asked.read_text()
+
+
 def test_3ds_is_extracted(env):
     data, lib, p = env
     rel = put(data, "Minerva_Myrient/No-Intro/Nintendo - Nintendo 3DS (Decrypted)/Gyakuten Saiban 5 (Japan).zip",

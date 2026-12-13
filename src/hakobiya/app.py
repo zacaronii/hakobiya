@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, names
+from . import __version__, logs, names
 from .db import DB
 from .library import Library, platform_slug
 from .minerva import Minerva, utcnow
@@ -35,7 +35,7 @@ from .manuals import Archive, ArchiveError, game_names, item_link, manual_state,
 from . import packages as psn
 from .processor import Processor
 from .regions import AUTO, MEDIA, RegionKeeper, inside
-from .romm import Romm, RommError
+from .romm import Romm, RommError, RommGone
 from .sender import UNFINISHED, send
 from .worker import Worker
 
@@ -75,6 +75,12 @@ class Settings:
                     "dev_id": e.get("SCREENSCRAPER_DEV_ID", ""), "dev_password": e.get("SCREENSCRAPER_DEV_PASSWORD", "")}
                    if e.get("SCREENSCRAPER_USER") else None,
                    e.get("HAKOBIYA_REGION_CHECK", "0") == "1", e.get("HAKOBIYA_PUBLIC_URL", ""))
+
+    def secrets(self) -> list[str]:
+        """What must never be in the log."""
+        ss = self.screenscraper or {}
+        return [x for x in (self.qbit_password, self.proxy_key, self.romm_token, ss.get("password"),
+                            ss.get("dev_password")) if x]
 
 
 def human(n: int | None) -> str:
@@ -667,7 +673,10 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
         for row in db.all("SELECT * FROM make_changes WHERE platform_id=? ORDER BY id DESC LIMIT 50", (platform_id,)):
             c = dict(row)
             if not c["undone_at"] and not c["superseded_at"]:
-                c["live"] = status_of(row, await romm.rom(c["rom_id"]), s.romm_resources)
+                try:
+                    c["live"] = status_of(row, await romm.rom(c["rom_id"]), s.romm_resources)
+                except RommError as e:           # one game's trouble; the others are shown all the same
+                    c["live"] = "gone" if isinstance(e, RommGone) else "unknown"
                 if c["live"] == "genuine":       # RomM brought a Japanese scan: it takes over
                     db.execute("UPDATE make_changes SET superseded_at=?, superseded_by='RomM refresh' WHERE id=?",
                                (utcnow().isoformat(), c["id"]))
@@ -751,11 +760,14 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
     async def make_check(request: Request):
         """Ask ScreenScraper now (instead of at the weekly check) whether genuine Japanese scans exist."""
         form = await request.form()
-        results = []
-        for c in keeper.active() if keeper else []:
-            results.append(await keeper.check(c))
-        n = results.count("genuine")
-        msg = f"Checked {len(results)}: {n} replaced by a genuine Japanese scan." if results else "Nothing to check."
+        results = [await keeper.try_check(c) for c in keeper.active()] if keeper else []
+        n, failed, gone = (results.count(x) for x in ("genuine", "failed", "gone"))
+        msg = f"Checked {len(results) - failed - gone}: {n} replaced by a genuine Japanese scan." if results \
+            else "Nothing to check."
+        if gone:
+            msg += f" {gone} not in RomM any more."
+        if failed:
+            msg += f" {failed} couldn't be checked (the log says why)."
         back = form.get("back") or "/make"
         return RedirectResponse(f"{back}{'&' if '?' in back else '?'}msg={quote(msg)}", status_code=303)
 
@@ -1055,6 +1067,8 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
 
 def main() -> None:
     import uvicorn
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    uvicorn.run(create_app(), host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), proxy_headers=True,
-                forwarded_allow_ips="*", log_level="warning")
+    s = Settings.from_env()
+    logs.setup(s.secrets())
+    # log_config=None: uvicorn's own entries (tracebacks of failed requests among them) go through the same log
+    uvicorn.run(create_app(s), host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), proxy_headers=True,
+                forwarded_allow_ips="*", log_config=None, log_level="warning")
