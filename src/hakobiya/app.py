@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import __version__, names
+from . import __version__, logs, names
 from .db import DB
 from .library import Library, platform_slug
 from .minerva import Minerva, utcnow
@@ -75,6 +75,12 @@ class Settings:
                     "dev_id": e.get("SCREENSCRAPER_DEV_ID", ""), "dev_password": e.get("SCREENSCRAPER_DEV_PASSWORD", "")}
                    if e.get("SCREENSCRAPER_USER") else None,
                    e.get("HAKOBIYA_REGION_CHECK", "0") == "1", e.get("HAKOBIYA_PUBLIC_URL", ""))
+
+    def secrets(self) -> list[str]:
+        """What must never be in the log."""
+        ss = self.screenscraper or {}
+        return [x for x in (self.qbit_password, self.proxy_key, self.romm_token, ss.get("password"),
+                            ss.get("dev_password")) if x]
 
 
 def human(n: int | None) -> str:
@@ -1055,6 +1061,8 @@ def create_app(settings: Settings | None = None, minerva: Minerva | None = None,
 
 def main() -> None:
     import uvicorn
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    uvicorn.run(create_app(), host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), proxy_headers=True,
-                forwarded_allow_ips="*", log_level="warning")
+    s = Settings.from_env()
+    logs.setup(s.secrets())
+    # log_config=None: uvicorn's own entries (tracebacks of failed requests among them) go through the same log
+    uvicorn.run(create_app(s), host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), proxy_headers=True,
+                forwarded_allow_ips="*", log_config=None, log_level="warning")
