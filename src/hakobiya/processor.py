@@ -3,7 +3,7 @@
 The seeding originals in /data/torrents are only ever read. Per platform folder:
 - cartridge sets: the zip is hardlinked into roms/<slug>/ (no extra space; RomM hashes zip contents);
 - CD sets: unzip to a temp folder on the array, `chdman createcd` (cue or gdi) -> .chd;
-- DVD/UMD sets: `chdman createdvd` (PSP with -hs 2048) -> .chd;
+- DVD/UMD sets: `chdman createdvd` (PSP with -hs 2048) -> .chd; a PlayStation 2 game on CD (.cue) as a CD;
 - 3DS: the .3ds is extracted (Azahar can't read it zipped);
 - GameCube and Wii (the NKit RVZ sets): the .rvz is extracted (Dolphin reads RVZ, not a zip of it);
 - anything else: left alone until a rule exists.
@@ -117,7 +117,7 @@ class Processor:
     def _convert(self, job_id: int, src: Path, target: Path, kind: str, slug: str) -> Outcome:
         tmp = self._unpack(job_id, src)
         try:
-            if kind == "chd_cd":
+            if kind == "chd_cd" or slug == "ps2" and any(p.suffix.lower() == ".cue" for p in tmp.rglob("*")):
                 image = self._find(tmp, ".gdi") if slug == "dc" and any(tmp.rglob("*.gdi")) else self._find(tmp, ".cue")
                 cmd = [self.chdman, "createcd", "-i", str(image)]
             else:
